@@ -15,7 +15,7 @@
 只读边界：不下单、不加购、不登录。
 """
 from __future__ import annotations
-import json, os, sys, urllib.request, urllib.error
+import concurrent.futures, json, os, sys, urllib.request, urllib.error
 
 MENU_URL = os.environ.get(
     "HEYTEA_MENU_URL",
@@ -64,6 +64,27 @@ class Client:
                 "products": hits[: int(limit)],
                 "menu_url_date_note": "菜单为静态文件，URL 含日期/哈希，"
                 "新品查不到时用 HEYTEA_MENU_URL 更新"}
+
+    def discover_new_products(self, scan=120):
+        """菜单静态文件会过期；产品编号递增，扫已知最大编号之后的新编号，
+        配方接口有返回的即新品（2026-12-23 实测 10581 起已有菜单外新品）。
+        只能发现带配方大揭秘页的产品，且拿不到价格。"""
+        known = {p["id"] for p in self.products() if p["id"]}
+        start = max(known) + 1 if known else 10000
+        def probe(pid):
+            try:
+                d = fetch_json(REVEAL_URL % pid)
+            except HeyteaError:
+                return None
+            if d.get("code") == 0 and (d.get("data") or {}).get("name"):
+                return {"id": pid, "name": d["data"]["name"]}
+            return None
+        with concurrent.futures.ThreadPoolExecutor(8) as ex:
+            found = [r for r in ex.map(probe, range(start, start + int(scan)))
+                     if r]
+        return {"scanned_from": start, "scanned": int(scan),
+                "new_products": found,
+                "note": "仅带配方大揭秘页的新品；价格需菜单更新后才有"}
 
     def get_ingredients_calories(self, product_id=None, name="",
                                 state="", ice="", sweetness=""):
@@ -134,6 +155,10 @@ TOOLS = [
      "description": "按关键词搜喜茶菜单产品（名称/价格/分类），拿到 product_id",
      "inputSchema": {"type": "object", "properties": {
          "keyword": {"type": "string"}, "limit": {"type": "integer", "default": 20}}}},
+    {"name": "discover_new_products",
+     "description": "扫产品编号发现菜单静态文件之外的新品（带配方页的）",
+     "inputSchema": {"type": "object", "properties": {
+         "scan": {"type": "integer", "default": 120}}}},
     {"name": "get_ingredients_calories",
      "description": "查某款喜茶的配料项与热量矩阵（按状态/冰量/甜度组合），传 product_id 或 name",
      "inputSchema": {"type": "object", "properties": {
@@ -168,7 +193,7 @@ def main():
             try:
                 fn = getattr(client, name)
                 out = fn(**{k: v for k, v in args.items()
-                            if k in ("keyword", "limit", "product_id", "name",
+                            if k in ("keyword", "limit", "product_id", "name", "scan",
                             "state", "ice", "sweetness")})
                 result = {"content": [{"type": "text",
                           "text": json.dumps(out, ensure_ascii=False)}]}
