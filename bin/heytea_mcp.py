@@ -65,7 +65,8 @@ class Client:
                 "menu_url_date_note": "菜单为静态文件，URL 含日期/哈希，"
                 "新品查不到时用 HEYTEA_MENU_URL 更新"}
 
-    def get_ingredients_calories(self, product_id=None, name=""):
+    def get_ingredients_calories(self, product_id=None, name="",
+                                state="", ice="", sweetness=""):
         if not product_id and name:
             hits = [p for p in self.products() if name in (p["name"] or "")]
             if not hits:
@@ -110,7 +111,17 @@ class Client:
             calories_groups = groups
         else:
             calories_groups = []
+        wanted = [w for w in (state, ice, sweetness) if w]
+        selected = [c for c in calories
+                    if all(w in c["combination"] for w in wanted)] if wanted else []
+        base_price = next((p["price"] for p in self.products()
+                           if p["id"] == product_id), None)
         return {"product_id": product_id, "name": data.get("name"),
+                "base_price": base_price,
+                "price_note": "状态/冰量/甜度不加价（2026-12-23 实测选项价均为0）；"
+                              "加料等额外选项另收费，不在此价内",
+                "selected_combination": wanted or None,
+                "selected_calories": selected,
                 "product_ids": data.get("productIds"),
                 "ingredients": ingredients,
                 "calorie_option_groups": calories_groups,
@@ -126,7 +137,11 @@ TOOLS = [
     {"name": "get_ingredients_calories",
      "description": "查某款喜茶的配料项与热量矩阵（按状态/冰量/甜度组合），传 product_id 或 name",
      "inputSchema": {"type": "object", "properties": {
-         "product_id": {"type": "integer"}, "name": {"type": "string"}}}},
+         "product_id": {"type": "integer"}, "name": {"type": "string"},
+         "state": {"type": "string", "description": "状态，如 冰沙/非冰沙"},
+         "ice": {"type": "string", "description": "冰量，如 推荐/少冰/少少冰"},
+         "sweetness": {"type": "string",
+                       "description": "甜度，如 不另外加糖/少少少甜/少少甜/少甜"}}}},
 ]
 
 
@@ -153,7 +168,8 @@ def main():
             try:
                 fn = getattr(client, name)
                 out = fn(**{k: v for k, v in args.items()
-                            if k in ("keyword", "limit", "product_id", "name")})
+                            if k in ("keyword", "limit", "product_id", "name",
+                            "state", "ice", "sweetness")})
                 result = {"content": [{"type": "text",
                           "text": json.dumps(out, ensure_ascii=False)}]}
             except Exception as e:  # noqa: BLE001
